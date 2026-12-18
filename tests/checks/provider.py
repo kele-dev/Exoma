@@ -761,8 +761,10 @@ def _provider_selection_static(temp_root: Path, workflow_dir: Path, config_file:
         {"opencode", "codex"} <= set(listed),
         f"both shipped providers must be offered: {sorted(listed)}",
     )
+    # omp ships no model list: its picker asks for the id instead, and applying omp
+    # without one is refused, so it is the one provider allowed an empty list.
     assert_true(
-        all(entry["models"] for entry in listed.values()),
+        all(entry["models"] for name, entry in listed.items() if name != "omp"),
         "every provider must offer at least one model, or the picker has nothing to show",
     )
     assert_true(

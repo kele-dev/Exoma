@@ -14,6 +14,14 @@ from exoma.config.hosts import HOOK_DATA_FILES
 from exoma.config.providers import PROVIDER_BUNDLES
 from exoma.core.workspace.workspace_paths import read_json_file
 
+# Provider files an adapter reads straight from the package (`package_files` in
+# config/providers.py): in the manifest for freshness, never installed.
+_PACKAGE_ONLY = frozenset(
+    f"providers/{name}/{filename}"
+    for name, bundle in PROVIDER_BUNDLES.items()
+    for filename in bundle.get("package_files") or ()
+)
+
 
 def _expand_home(template: str, project_root: Path | str | None = None) -> str:
     """Resolve manifest target placeholders.
@@ -335,6 +343,10 @@ def _bundle_integrity(
         # A fragment rendered into another installed file has no copy of its own.
         if rel in _RENDERED_INTO_ANOTHER_FILE:
             result["skipped"].append({"path": rel, "reason": "rendered_into_another_file"})
+            continue
+        if rel in _PACKAGE_ONLY:
+            # Read by its adapter from the package; there is no installed copy to compare.
+            result["skipped"].append({"path": rel, "reason": "package_only"})
             continue
         if _project_scoped_elsewhere(rel, targets, project_root):
             result["skipped"].append({"path": rel, "reason": "provider_not_selected"})

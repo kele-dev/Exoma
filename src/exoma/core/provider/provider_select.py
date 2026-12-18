@@ -43,6 +43,7 @@ from exoma.config.providers import (
     provider_agent_default,
     provider_boundary_warning,
     provider_command_default,
+    provider_requires_model,
 )
 from exoma.config.routing import COMMAND_ROUTES
 from exoma.core.provider import model_catalog
@@ -259,11 +260,28 @@ def _apply(project_root: Path, payload: str) -> dict:
             next_action=f"Known providers: {', '.join(known)}",
         )
 
+    if provider_requires_model(provider) and not model:
+        # Saved without one, every delegation would fail later with model_unset.
+        return _refuse(
+            f"{provider} needs a model: without one every delegated call is refused (model_unset)",
+            next_action=(
+                f"Name one: {provider}{FIELD_SEPARATOR}<model>[{FIELD_SEPARATOR}<effort>]. "
+                f"`{provider} models` lists the models your {provider} can use; any id it accepts may be typed."
+            ),
+        )
     # A provider that enforces no read-only boundary is selectable without any gate: the
     # choice is the user's, made here. Its warning travels in `meta.warnings` on every apply,
     # so a selection that skipped the picker's question still says what it accepted.
     boundary_warning = provider_boundary_warning(provider)
     warnings: list[str] = [boundary_warning] if boundary_warning else []
+    if provider == "omp" and effort:
+        from exoma.adapters.providers.omp_adapter import THINKING_LEVELS
+
+        if effort not in THINKING_LEVELS:
+            return _refuse(
+                f"{effort!r} is not an omp thinking level",
+                next_action="omp accepts: " + ", ".join(THINKING_LEVELS),
+            )
     # Checked against what the CLI lists now, falling back to the shortlist: a model the
     # picker offered from the live catalog must not be refused for being newer than it.
     entry = model_catalog.lookup(provider, model)

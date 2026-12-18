@@ -921,7 +921,9 @@ def _test_installer_seed_prompt_answers() -> None:
             "picking a provider then a model writes both",
         )
 
-    with _seed_repo("4\n\n") as (install_mod, dest):
+    from exoma.config.providers import bundled_providers
+    opencode_choice = str(sorted(bundled_providers()).index("opencode") + 1)
+    with _seed_repo(f"{opencode_choice}\n\n") as (install_mod, dest):
         _seed_from_answers(install_mod)
         written = json.loads(dest.read_text(encoding="utf-8"))
         assert_true(
@@ -929,7 +931,7 @@ def _test_installer_seed_prompt_answers() -> None:
             "a blank model leaves the pin unset so the CLI keeps its own default",
         )
 
-    with _seed_repo("4\nopencode/not-on-the-menu\n") as (install_mod, dest):
+    with _seed_repo(f"{opencode_choice}\nopencode/not-on-the-menu\n") as (install_mod, dest):
         plan = Plan()
         _seed_from_answers(install_mod, plan=plan)
         assert_true(
@@ -969,7 +971,7 @@ def _test_installer_seed_prompt_answers() -> None:
         asked = install_mod._prompt_second_agent(None, previous)
         assert_true(asked == ("codex", with_effort["id"], effort),
                     f"Enter at every step keeps provider, model and effort: {asked}")
-    with _seed_repo("4\n\n") as (install_mod, dest):
+    with _seed_repo(f"{opencode_choice}\n\n") as (install_mod, dest):
         asked = install_mod._prompt_second_agent(None, previous)
         assert_true(asked == ("opencode", None, None),
                     f"another provider does not inherit the old model or effort: {asked}")

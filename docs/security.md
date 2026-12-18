@@ -23,7 +23,7 @@ own rules (execution scope, project root, commit approval) on top, as far as eac
 ### Trust boundaries
 
 - **Your machine and your primary agent's session** (Claude Code, Agy, Codex, or OpenCode) are trusted.
-- **The provider CLI and its vendor** (`opencode`, `codex`, `agy`, `claude`) are outside the boundary.
+- **The provider CLI and its vendor** (`opencode`, `codex`, `agy`, `claude`, `omp`) are outside the boundary.
   What each one can reach depends on what that CLI lets Exoma restrict (table below).
 - **Delegated output** is untrusted until checked: the runtime verifies every cited
   `file:line` against the project and caps the reported confidence when citations fail
@@ -31,15 +31,15 @@ own rules (execution scope, project root, commit approval) on top, as far as eac
 
 ### What each provider enforces
 
-| | `opencode` | `codex` | `agy` | `claude` |
-| --- | --- | --- | --- | --- |
-| Secret-file reads denied | **Yes** (`opencode.json`) | No — declared, not enforced | No | No |
-| Environment passed to the CLI | Full | Full | Full | Full |
-| Writes and edits denied | **Yes** | **Yes** (`--sandbox read-only` + `approval_policy="never"`) | No | **Yes** (only `Read`, `Grep`, `Glob` exist in the session) |
-| Shell commands restricted | **Yes**, read-only git allowlist | No (the sandbox blocks writes only) | No | **Yes** (no shell tool) |
-| Working-tree changes | Prevented | Prevented | Detected after the call | Prevented |
-| User hooks, settings and MCP servers loaded | — | — | — | No (`--setting-sources ''`, `--strict-mcp-config`) |
-| Selection confirmed in `/.provider` | No | **Yes** | **Yes** | **Yes** |
+| | `opencode` | `codex` | `agy` | `claude` | `omp` |
+| --- | --- | --- | --- | --- | --- |
+| Secret-file reads denied | **Yes** (`opencode.json`) | No — declared, not enforced | No | No | No |
+| Environment passed to the CLI | Full | Full | Full | Full | Full |
+| Writes and edits denied | **Yes** | **Yes** (`--sandbox read-only` + `approval_policy="never"`) | No | **Yes** (only `Read`, `Grep`, `Glob` exist in the session) | **Yes** (only `read`, `grep`, `glob` exist in the session) |
+| Shell commands restricted | **Yes**, read-only git allowlist | No (the sandbox blocks writes only) | No | **Yes** (no shell tool) | **Yes** (no shell, eval or task tool) |
+| Working-tree changes | Prevented | Prevented | Detected after the call | Prevented | Prevented |
+| User hooks, settings and MCP servers loaded | — | — | — | No (`--setting-sources ''`, `--strict-mcp-config`) | No (`--no-extensions`, `--no-skills`, `--no-rules`, `--no-context-files`, `--no-lsp`) |
+| Selection confirmed in `/.provider` | No | **Yes** | **Yes** | **Yes** | **Yes** |
 
 1. **The opencode write boundary lives in the global configuration** installed by
    `exoma install` ([installation](installation.md)). The project-local `opencode.json`
@@ -64,13 +64,15 @@ own rules (execution scope, project root, commit approval) on top, as far as eac
 
 These are choices, not gaps waiting for a fix:
 
-- **`codex`, `agy` and `claude` are trusted providers.** Selecting one means accepting that the
+- **`codex`, `agy`, `claude` and `omp` are trusted providers.** Selecting one means accepting that the
   second agent can read every project file and the full environment (agy can also write).
   The acknowledgement happens where the choice is made: the `/.provider` picker shows the
   provider's boundary and asks for confirmation before it writes the selection. No variable or
   config key stands behind it, so it is not enforced by the runtime: `/.provider <provider> ...`
   with arguments and `exoma install --provider` select without asking, and their result
   carries the same warning instead.
+  For `omp`, as for `claude`, the boundary is a tool allowlist, not an OS sandbox: its read tools
+  reach any file the user can read, secrets included.
 - **The full environment is passed through.** An allowlist could break the provider CLI's
   authentication, and a provider that can already read `.env` gains nothing from a trimmed
   environment.

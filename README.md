@@ -87,7 +87,7 @@ complexity, risk, and verification needs require stronger control:
 | **Evidence sources** | Observable facts | Repository code, Git state, tests, browser artifacts, and project config |
 | **Primary agent** | Semantic reasoning & edits | Evaluates evidence, weighs alternatives, writes code (`Claude Code`, `Agy`, `Codex`, `OpenCode`) |
 | **Exoma runtime** | Deterministic governance | Routing, sessions, locks, redaction, anchor checks, scope/approval gates, test & browser execution |
-| **Secondary agent** | Bounded investigation | Broad read-only repository exploration and review (`opencode`, `codex`, `agy`, `claude`); returns **evidence candidates**, not truth |
+| **Secondary agent** | Bounded investigation | Broad read-only repository exploration and review (`opencode`, `codex`, `agy`, `claude`, `omp`); returns **evidence candidates**, not truth |
 
 ---
 

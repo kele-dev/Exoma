@@ -140,6 +140,11 @@ def _dist_files() -> list[str]:
             entry = bundle.get(key)
             if entry and (DIST_CONFIG / "providers" / name / entry[0]).is_file():
                 paths.append(f"providers/{name}/{entry[0]}")
+        # Read from the package by the adapter, never installed: listed so that a change
+        # to one is still seen by manifest_fresh.
+        for filename in bundle.get("package_files") or ():
+            if (DIST_CONFIG / "providers" / name / filename).is_file():
+                paths.append(f"providers/{name}/{filename}")
     return paths
 
 

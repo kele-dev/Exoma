@@ -306,6 +306,35 @@ PROVIDER_BUNDLES: dict[str, dict] = {
         # opens anything the process can.
         "boundary": {"reads": "unbounded", "writes": "denied"},
     },
+    "omp": {
+        "home_dir": ".omp/agent",
+        "instructions": ("second-agent.md", "exoma/second-agent.md"),
+        "instructions_whole": True,
+        "agents_dir": None,
+        # Deliberately absent: policy is asserted on argv, not merged into host settings.
+        "global_config": ("omp.template.json", "config.yml"),
+        "project_config": ("omp.project.json", "omp.project.json"),
+        "config_aliases": (),
+        "config_candidates": ("config.yml", "config.yaml"),
+        "default_command": "omp",
+        "command_env": "OMP_COMMAND",
+        # CLI and JSON contract inspected against the local help and matching upstream tag.
+        "stable_version": "19.4.9",
+        "default_agent": None,
+        "agent_env": None,
+        "effort_arg": ("--thinking", "{value}"),
+        # `omp models --json --no-extensions` supplies the live catalog. Do not invent
+        # a static list of this user's configured providers or their accepted efforts.
+        "models": (),
+        # omp falls back to whatever model the user's own config names, which may not be
+        # one this read-only call should use: a selection without a model is refused.
+        "requires_model": True,
+        # Read by the adapter straight from the package (`--config`), never installed.
+        "package_files": ("second-agent.json",),
+        "install_module": "exoma.adapters.providers.omp_adapter",
+        # Tool allowlist, not an OS sandbox: reads include accessible secrets and URLs.
+        "boundary": {"reads": "unbounded", "writes": "denied"},
+    },
 }
 
 
@@ -458,6 +487,7 @@ PROVIDER_TRANSPORT: dict[str, dict] = {
     "codex": {"kind": "stdin", "limit": None, "headroom": 0, "newline_cost": 0, "reserved": 0},
     # `claude -p` with no prompt argument reads it from stdin, as codex does.
     "claude": {"kind": "stdin", "limit": None, "headroom": 0, "newline_cost": 0, "reserved": 0},
+    "omp": {"kind": "stdin", "limit": None, "headroom": 0, "newline_cost": 0, "reserved": 0},
 }
 
 
@@ -502,6 +532,21 @@ def provider_boundary(provider: str | None) -> dict:
         "reads": declared.get("reads") or "unbounded",
         "writes": declared.get("writes") or "unbounded",
     }
+
+
+def provider_requires_model(provider: str | None) -> bool:
+    """True when a selection of `provider` must name a model before it is saved.
+
+    Such a provider's adapter refuses every call without one (`model_unset`), so a saved
+    selection without a model would only fail later, on the first delegation.
+    """
+    return bool(PROVIDER_BUNDLES.get(provider or "", {}).get("requires_model"))
+
+
+def provider_package_files(provider: str) -> tuple[str, ...]:
+    """Bundle files the adapter reads from the package itself: listed in the manifest so
+    a change is detected, never installed into the provider's home."""
+    return tuple(PROVIDER_BUNDLES.get(provider, {}).get("package_files") or ())
 
 
 def provider_stable_version(provider: str) -> str | None:

@@ -308,7 +308,7 @@ All `exoma install` flags:
 | `--only-command` | command-only mode (see "Intent mode"); persisted, applies to subsequent installs | yes |
 | `--auto-intent` | restore auto-intent mode | yes |
 | `--no-agy-permissions` / `--agy-permissions` | the Agy allow rules are added whenever the `agy` host is chosen; `--no-agy-permissions` removes them and is persisted, `--agy-permissions` undoes that (see "Hosts") | yes |
-| `--provider NAME` / `--model ID` | second agent choice for every chosen host's seed (`--model` requires `--provider`) | yes |
+| `--provider NAME` / `--model ID` | second agent choice for every chosen host's seed (`--model` requires `--provider`; `--provider omp` requires `--model`, and without it the install exits 2 before writing) | yes |
 | `--with-e2e` | also install the Playwright + Chromium extra for `/.verify-browser`; never installed without it. The package goes in through the manager of the environment Exoma runs in (see "Browser extra"); a failed step exits 1 | yes |
 | `--update-providers` | bring each provider CLI to its `stable_version`, global npm installs only (see "Provider releases") | yes |
 | `--check` | drift report for the bundle, the global install, and the project when cwd has `.workflow/` | no |
@@ -363,7 +363,7 @@ mode file, `hooks/python.path`) when only `agy` is chosen; no Agy file reads it.
 <a id="detail-bundle-layout"></a>
 **Bundle layout.** `exoma/_bundle/config/` holds one folder per role: `hosts/<name>/` for a
 main-agent host (`hosts/claude/`, `hosts/agy/`, `hosts/codex/`, `hosts/opencode/`) and `providers/<name>/` for a second-agent
-provider (`providers/{opencode,codex,agy,claude}/`), so a host and a provider may share a name. A
+provider (`providers/{opencode,codex,agy,claude,omp}/`), so a host and a provider may share a name. A
 bundle key — in the manifest, the install ledger and every receipt — is a path relative to that
 folder. Keys an install before v0.3.0 recorded (`claude/...`, `agy-host/...`, `<provider>/...`)
 are read as their current form (`config/bundle_keys.canonical_key`), so stale cleanup,
@@ -507,7 +507,7 @@ The non-interactive path is not an oversight: `tools/e2e/e2e_installer.py` and C
 `exoma install` without stdin, and a prompt there would **hang** the run, not fail it.
 
 The prompt shows each provider along with whether its CLI is on `PATH` and whether it keeps a
-read boundary (codex, agy and claude are marked as trusted providers), then the selected
+read boundary (codex, agy, claude and omp are marked as trusted providers), then the selected
 provider's models from the live catalog (`core/provider/model_catalog.py`: what the installed
 CLI lists now, newest first, at most 20; the bundled shortlist when the CLI cannot be asked —
 always for claude, whose CLI has no model listing) with the reasoning efforts each accepts, then
@@ -520,6 +520,9 @@ A picked effort is written to the seed's `effort`; for agy it names a model vari
 into the model id instead. Blank on the model with no previous one leaves `default_model` empty — for opencode that is
 rejected at call time (`model_unset`), because without `-m` opencode uses the last model
 used on that machine. Model ids outside the catalog are still accepted with a warning.
+omp is never seeded without a model: it ships no model list, so when `omp models` lists nothing
+(the CLI missing, offline, or no provider configured in it yet) the prompt asks for the id to be
+typed, and a blank answer keeps the current second agent rather than writing omp with none.
 
 <a id="detail-install-choices"></a>
 **Choices asked from a terminal.** An install that writes, with stdin a terminal and without
@@ -1580,17 +1583,17 @@ At `init`, its source is, first that exists, the seed of the host that ran it (`
 
 #### Choosing a provider — and its security consequences
 
-`provider` accepts `opencode`, `codex`, `agy`, or `claude`. The four are not equivalent choices:
+`provider` accepts `opencode`, `codex`, `agy`, `claude`, or `omp`. The five are not equivalent choices:
 
-| | `opencode` | `codex` | `agy` | `claude` |
-| --- | --- | --- | --- | --- |
-| Secret-file read boundary | **enforced** via `<project_root>/opencode.json` | **none** | **none** | **none** |
-| Write sandbox | yes | yes (`--sandbox read-only` + `approval_policy="never"`) | **no** — writes in the working tree, and changes to files matching the secret patterns (ignored ones included), are only *detected* (`core/policy/agy_guard.py`), not prevented | yes — the session has only `Read`, `Grep` and `Glob` (`--tools`); no write, edit or shell tool exists |
-| Selection | no question | confirmed in the `/.provider` picker | confirmed in the `/.provider` picker | confirmed in the `/.provider` picker |
-| Project-root boundary config | file, refreshed on every `init`/`upgrade` | no such layer | no such layer | no such layer |
-| `boundary` (`config/providers.py`) | `reads: secrets_denied`, `writes: denied` | `reads: unbounded`, `writes: sandboxed` | `reads: unbounded`, `writes: unbounded` | `reads: unbounded`, `writes: denied` |
-| Second-agent instructions | `~/.config/opencode/AGENTS.md` block | `~/.codex/AGENTS.md` block | custom agent `~/.gemini/config/agents/exoma-second-agent/agent.md`, passed as `--agent` only while that file is installed (`provider_agent`, default `exoma-second-agent`, env `EXOMA_AGY_AGENT`) | `~/.claude/exoma/second-agent.md`, passed with `--append-system-prompt-file` while that file is installed |
-| Prompt transport | attached file (`-f`) | stdin | argv | stdin |
+| | `opencode` | `codex` | `agy` | `claude` | `omp` |
+| --- | --- | --- | --- | --- | --- |
+| Secret-file read boundary | **enforced** via `<project_root>/opencode.json` | **none** | **none** | **none** | **none** |
+| Write sandbox | yes | yes (`--sandbox read-only` + `approval_policy="never"`) | **no** — writes in the working tree, and changes to files matching the secret patterns (ignored ones included), are only *detected* (`core/policy/agy_guard.py`), not prevented | yes — the session has only `Read`, `Grep` and `Glob` (`--tools`); no write, edit or shell tool exists | yes — the session has only `read`, `grep` and `glob` (`--no-tools --tools read,grep,glob`); no write, edit, shell, eval or task tool exists. A tool allowlist, not an OS sandbox |
+| Selection | no question | confirmed in the `/.provider` picker | confirmed in the `/.provider` picker | confirmed in the `/.provider` picker | confirmed in the `/.provider` picker; refused without a model |
+| Project-root boundary config | file, refreshed on every `init`/`upgrade` | no such layer | no such layer | no such layer | no such layer |
+| `boundary` (`config/providers.py`) | `reads: secrets_denied`, `writes: denied` | `reads: unbounded`, `writes: sandboxed` | `reads: unbounded`, `writes: unbounded` | `reads: unbounded`, `writes: denied` | `reads: unbounded`, `writes: denied` |
+| Second-agent instructions | `~/.config/opencode/AGENTS.md` block | `~/.codex/AGENTS.md` block | custom agent `~/.gemini/config/agents/exoma-second-agent/agent.md`, passed as `--agent` only while that file is installed (`provider_agent`, default `exoma-second-agent`, env `EXOMA_AGY_AGENT`) | `~/.claude/exoma/second-agent.md`, passed with `--append-system-prompt-file` while that file is installed | `second-agent.md` read from the installed package and passed with `--append-system-prompt`, rendered like the host contracts; the call settings (`second-agent.json`: no retry, no model fallback, no advisor) are passed with `--config` from the package too |
+| Prompt transport | attached file (`-f`) | stdin | argv | stdin | stdin |
 
 **Claude as second agent.** `ClaudeAdapter` (`adapters/providers/claude_adapter.py`) runs
 `claude -p --output-format stream-json --verbose --tools Read,Grep,Glob --setting-sources ''
@@ -1606,7 +1609,22 @@ write tool, and nothing of the user's CLAUDE.md or SessionStart hooks was in con
 no model listing, so the picker offers the bundled list (aliases `opus`, `sonnet`, `haiku`, then
 pinned ids) and accepts any other id typed in.
 
-`codex`, `agy` and `claude` are reported by `doctor` as `not_enforceable` with `trusted: true`: each can read every project file and receive the full process environment — their boundary is the agent's obligation, not runtime enforcement. Choosing `codex` or `agy` needs no variable or config key. The `/.provider` catalog gives each provider a `boundary_warning` (null for opencode) — `providers.provider_boundary_warning`, worded from the provider's `boundary`: codex "can read every file", agy "can read AND write every file" — and the picker quotes it in one confirmation question before applying. Every apply of such a provider, including direct mode (`/.provider <provider> ...`) and `exoma install --provider`, which ask nothing, returns the same text first in `meta.warnings` (the installer prints it as a plan warning). Nothing is refused: the acknowledgement is prompt-level, not runtime-enforced.
+**omp as second agent.** `OmpAdapter` (`adapters/providers/omp_adapter.py`, tested against omp's
+`stable_version`) runs `omp -p --mode json --no-tools --tools read,grep,glob` with every ambient source
+turned off (`--no-extensions --no-skills --no-rules --no-context-files --no-lsp --no-pty --no-title
+--no-prewalk --offline`), the prompt on stdin, the model with `--model` and the effort with
+`--thinking`. A new call names a fresh `--session-id`, so omp's own auto-resume cannot pick up a
+host session; a resumed call passes `--resume <id>`, and its sessions live under
+`.workflow/data/omp-sessions`. The answer is the closing `agent_end` event; usage adds every
+assistant request's input, cache and output once. omp has no shortlist of models: the picker lists
+what `omp models --json --no-extensions` returns, and accepts any id typed in. Because omp would
+otherwise fall back to the model its own configuration names, a selection without a model is
+refused (`/.provider omp`, `exoma install --provider omp`), and a call that still reaches the
+adapter without one fails with `model_unset` before omp starts. On Windows it needs the native
+`omp.exe`: a `.cmd`/`.bat` shim is refused (`unsafe_command_line`) because cmd.exe would parse the
+system contract as shell syntax.
+
+`codex`, `agy`, `claude` and `omp` are reported by `doctor` as `not_enforceable` with `trusted: true`: each can read every project file and receive the full process environment — their boundary is the agent's obligation, not runtime enforcement. Choosing `codex` or `agy` needs no variable or config key. The `/.provider` catalog gives each provider a `boundary_warning` (null for opencode) — `providers.provider_boundary_warning`, worded from the provider's `boundary`: codex, claude and omp "can read every file", agy "can read AND write every file" — and the picker quotes it in one confirmation question before applying. Every apply of such a provider, including direct mode (`/.provider <provider> ...`) and `exoma install --provider`, which ask nothing, returns the same text first in `meta.warnings` (the installer prints it as a plan warning). Nothing is refused: the acknowledgement is prompt-level, not runtime-enforced.
 
 The write side is reported separately. `doctor` writes `checks.second_agent_write_boundary` (`{provider, writes}`) and, only for `writes: unbounded` (`agy`), one additional `WARNING: second_agent provider '<p>' can WRITE ...` in `recommended_fixes` — still not an issue. Every delegated result that reaches the provider stage (success or failure) carries `meta.provider_boundary` (`{reads, writes}`), and for `agy` also `meta.provider_write_warning`.
 

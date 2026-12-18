@@ -281,6 +281,7 @@ def _prompt_second_agent(
         bundled_providers,
         provider_boundary,
         provider_command_default,
+        provider_requires_model,
     )
     from exoma.core.provider.model_catalog import catalog, compose_model_id, lookup
 
@@ -328,6 +329,20 @@ def _prompt_second_agent(
             # A pin the shortlist never mentioned still has to work: the menu is a picker,
             # not the set of models that exist (config/providers.model_is_listed).
             model = choice
+    if not model and provider_requires_model(provider):
+        # A selection without a model fails every delegated call (model_unset), so it is
+        # never saved. Discovery may list nothing (CLI missing, offline, no provider
+        # configured yet): the id is then typed by hand.
+        print()
+        print(f"  {provider} needs a model{'' if models else ' and none could be listed'}; "
+              f"`{provider} models` shows the ids it accepts.")
+        for _ in range(3):
+            model = _ask(f"  model id for {provider} [required, blank = keep the current second agent]: ") or None
+            if model:
+                break
+        if not model:
+            print(f"  No model given: {provider} was not selected; the current second agent is kept.")
+            return None, None, None
 
     entry = lookup(provider, model) if model else None
     efforts = list((entry or {}).get("efforts") or ())
@@ -399,6 +414,7 @@ def _seed_second_agent_config(
     from exoma.config.providers import (
         model_is_listed,
         provider_boundary_warning,
+        provider_requires_model,
     )
     from exoma.core.workspace.workspace_paths import (
         JSON_INDENT,
@@ -481,6 +497,12 @@ def _seed_second_agent_config(
             plan.warn(
                 "opencode without a model is refused at call time (model_unset): without "
                 "-m it would answer with whatever model it used last. Pass --model."
+            )
+        elif not model and provider_requires_model(provider):
+            plan.warn(
+                f"{provider} without a model is refused at call time (model_unset). Pass "
+                f"--provider {provider} --model <id> (`{provider} models` lists them), or pick "
+                "one with /.provider in the project."
             )
         detail = f"provider={provider}, model={model or 'unset'}" + (f", effort={effort}" if effort else "")
         payload = (
@@ -757,6 +779,13 @@ def main() -> int:
         return 2
     if args.model and not args.provider:
         print("[INSTALL] --model needs --provider: a model id alone names no adapter")
+        return 2
+    from exoma.config.providers import provider_requires_model
+
+    if args.provider and not args.model and provider_requires_model(args.provider):
+        print(f"[INSTALL] --provider {args.provider} needs --model: {args.provider} refuses every delegated "
+              f"call without one (model_unset). `{args.provider} models` lists the ids it accepts, e.g. "
+              f"exoma install --provider {args.provider} --model <provider/model>. Nothing was written.")
         return 2
     # From a terminal every choice is asked, the current one as the default; a flag that
     # states a choice skips its question. Not from a terminal, or --no-input (`exoma

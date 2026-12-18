@@ -47,6 +47,8 @@ The reply carries `meta.providers[]` (`name`, `installed`, `detail`, `models[] {
    do not write it directly.
    Before the question, show a numbered shortlist of up to 10 models (id + efforts), marking newest Recommended. Fit the options to the current tool limits and accept an explicit model id or a number from that list. Map numeric answers to ids before STEP 3.
    `models_source: static` → the CLI could not be read, the list is the bundled shortlist; say so in the `description`.
+   `models[]` EMPTY → nothing to offer: ask for the model id as an open question. omp lists no
+   bundled models, and a selection without a model is refused for it, so never apply omp with an empty model.
 3. **Effort** — options from the `efforts` OF THE MODEL just chosen, not the provider's.
    Values differ per model, so using the provider's list would offer what upstream refuses.
    - `effort_in_id: true` (agy) → the effort is a model variant (`-low/-medium/-high`). This question
@@ -88,6 +90,7 @@ opencode, or any provider whose `boundary_warning` is null → skip this step.
 Separator `|` — not `/`, because opencode model ids contain `/`.
 An empty model or effort → that field is cleared. For opencode, an empty model is REFUSED at
 call time (`model_unset`): without `-m`, opencode uses the model last used on this machine.
+For omp, an empty model is refused when the selection is applied: name a model `omp models` lists.
 
 The `<routes>` field:
 - `same` (or empty) → every route uses `<model>`.
