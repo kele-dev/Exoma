@@ -29,6 +29,8 @@ from exoma.installer.base import (
     AGY_SKILLS_PREFIX,
     CODEX_SKILLS_PREFIX,
     OPENCODE_SKILLS_PREFIX,
+    OMP_HOST,
+    OMP_SKILLS_PREFIX,
     CLAUDE_HOOKS_PREFIX,
     CLAUDE_HOST,
     DIST_CONFIG,
@@ -51,12 +53,13 @@ def managed_prefixes() -> tuple[str, ...]:
     # files out of the current targets, and this prune is what takes them away.
     from exoma.installer.base import (
         CODEX_CONTRACT, CODEX_HOOKS_PREFIX, OPENCODE_COMMANDS_PREFIX, OPENCODE_CONTRACT,
-        OPENCODE_HOOKS_PREFIX, OPENCODE_PLUGIN,
+        OPENCODE_HOOKS_PREFIX, OPENCODE_PLUGIN, OMP_CONTRACT, OMP_EXTENSION, OMP_HOOKS_PREFIX,
     )
     prefixes = [f"{CLAUDE_HOST}/skills/", f"{CLAUDE_HOST}/commands/", CLAUDE_HOOKS_PREFIX,
                 AGY_SKILLS_PREFIX, AGY_HOOKS_PREFIX, CODEX_CONTRACT, CODEX_HOOKS_PREFIX,
                 CODEX_SKILLS_PREFIX, OPENCODE_CONTRACT, OPENCODE_HOOKS_PREFIX, OPENCODE_SKILLS_PREFIX,
-                OPENCODE_COMMANDS_PREFIX, OPENCODE_PLUGIN]
+                OPENCODE_COMMANDS_PREFIX, OPENCODE_PLUGIN,
+                OMP_CONTRACT, OMP_EXTENSION, OMP_HOOKS_PREFIX, OMP_SKILLS_PREFIX]
     for name, bundle in PROVIDER_BUNDLES.items():
         if bundle.get("agents_dir"):
             prefixes.append(f"{provider_dir(name)}/{bundle['agents_dir']}/")
@@ -119,7 +122,7 @@ def remove_empty_skill_dir(path: Path, key: str) -> None:
             except OSError:
                 pass
         return
-    if managed_key.startswith((AGY_SKILLS_PREFIX, CODEX_SKILLS_PREFIX, OPENCODE_SKILLS_PREFIX)):
+    if managed_key.startswith((AGY_SKILLS_PREFIX, CODEX_SKILLS_PREFIX, OPENCODE_SKILLS_PREFIX, OMP_SKILLS_PREFIX)):
         if path.name == "SKILL.md":
             try:
                 path.parent.rmdir()
@@ -133,6 +136,24 @@ def remove_empty_skill_dir(path: Path, key: str) -> None:
                     break
 
 
+def _other_omp_profile(path: Path, key: str) -> bool:
+    """True for an omp file installed into another omp profile than the active one.
+
+    Each omp profile has its own agent directory, and an install writes only the active
+    one: a file another profile's install wrote is not stale here, it is that profile's
+    working installation. When the active directory cannot be named (an invalid
+    OMP_PROFILE), every omp file is left alone."""
+    if not key.startswith(f"{OMP_HOST}/"):
+        return False
+    from exoma.installer.base import omp_home
+
+    try:
+        active = omp_home().resolve()
+    except ValueError:
+        return True
+    return not path.resolve().is_relative_to(active)
+
+
 def stale_files(current_dests: set[str]) -> tuple[list[tuple[Path, dict]], list[Path]]:
     """(removable, kept-because-edited) among recorded files this release does not ship."""
     current = {str(Path(d)) for d in current_dests}
@@ -141,6 +162,8 @@ def stale_files(current_dests: set[str]) -> tuple[list[tuple[Path, dict]], list[
     for dest, entry in sorted(previously_installed().items()):
         path = Path(dest)
         if str(path) in current or not path.is_file():
+            continue
+        if _other_omp_profile(path, entry["key"]):
             continue
         if _file_sha256(path) in entry["hashes"]:
             removable.append((path, entry))

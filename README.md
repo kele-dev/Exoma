@@ -30,7 +30,7 @@ When working on real repositories, coding agents often fail in predictable ways:
 - Agents guess conventions instead of grounding decisions in the actual codebase, and investigation context is lost across sessions.
 
 **Exoma** is a zero-dependency Python runtime and CLI (`exoma`) that wraps your primary coding agent
-(**Claude Code**, **Agy**, **Codex**, or **OpenCode**) with deterministic governance. It delegates
+(**Claude Code**, **Agy**, **Codex**, **OpenCode**, or **omp**) with deterministic governance. It delegates
 broad repository exploration to a secondary agent in a separate context, checks cited `file:line`
 anchors, enforces plan/approval/scope boundaries, and separates agent completion claims from
 runtime-backed verification evidence.
@@ -85,7 +85,7 @@ complexity, risk, and verification needs require stronger control:
 | --- | --- | --- |
 | **Human** | Problem intent & authorization | Sets goals and constraints; approves execution (`/.execute -y`), trade-offs, and final acceptance |
 | **Evidence sources** | Observable facts | Repository code, Git state, tests, browser artifacts, and project config |
-| **Primary agent** | Semantic reasoning & edits | Evaluates evidence, weighs alternatives, writes code (`Claude Code`, `Agy`, `Codex`, `OpenCode`) |
+| **Primary agent** | Semantic reasoning & edits | Evaluates evidence, weighs alternatives, writes code (`Claude Code`, `Agy`, `Codex`, `OpenCode`, `omp`) |
 | **Exoma runtime** | Deterministic governance | Routing, sessions, locks, redaction, anchor checks, scope/approval gates, test & browser execution |
 | **Secondary agent** | Bounded investigation | Broad read-only repository exploration and review (`opencode`, `codex`, `agy`, `claude`, `omp`); returns **evidence candidates**, not truth |
 
@@ -142,7 +142,8 @@ exoma install                # choose primary host & secondary provider
 ```
 
 Initialize inside a project (Claude Code / Agy: `/.init` & `/.doctor`; Codex: `$exoma-init` &
-`$exoma-doctor`; OpenCode: `/exoma-init` & `/exoma-doctor`; or CLI with `--host <host>`, e.g.
+`$exoma-doctor`; OpenCode: `/exoma-init` & `/exoma-doctor`; omp: `/skill:exoma-init` &
+`/skill:exoma-doctor`; or CLI with `--host <host>`, e.g.
 `exoma init --work-dir . --host codex`):
 
 ```text

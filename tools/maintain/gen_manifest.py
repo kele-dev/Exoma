@@ -75,6 +75,10 @@ TARGETS = {
     "hosts/opencode/AGENTS.md": "{{HOME}}/.config/opencode/AGENTS.md",
     "hosts/opencode/exoma.js": "{{HOME}}/.config/opencode/plugins/exoma.js",
     "hosts/opencode/opencode-host.py": "{{HOME}}/.config/opencode/exoma/hooks/opencode-host.py",
+    # {{OMP_HOME}}: omp's active agent directory (workflow_policy.omp_agent_dir), which a
+    # profile or PI_CODING_AGENT_DIR moves away from ~/.omp/agent.
+    "hosts/omp/exoma.js": "{{OMP_HOME}}/extensions/exoma.js",
+    "hosts/omp/omp-host.py": "{{OMP_HOME}}/exoma/hooks/omp-host.py",
     **_provider_targets(),
 }
 
@@ -132,7 +136,8 @@ def _dist_files() -> list[str]:
         paths += [p.relative_to(DIST_CONFIG).as_posix() for p in sorted(agy_skills.glob("*/SKILL.md"))]
     for rel in ("hosts/codex/AGENTS.md", "hosts/codex/hooks.template.json", "hosts/codex/codex-host.py",
                 "hosts/codex/auto-review-policy.md",
-                "hosts/opencode/AGENTS.md", "hosts/opencode/exoma.js", "hosts/opencode/opencode-host.py"):
+                "hosts/opencode/AGENTS.md", "hosts/opencode/exoma.js", "hosts/opencode/opencode-host.py",
+                "hosts/omp/exoma.js", "hosts/omp/omp-host.py"):
         if (DIST_CONFIG / rel).is_file():
             paths.append(rel)
     for name, bundle in PROVIDER_BUNDLES.items():
@@ -155,7 +160,8 @@ def _merge_kind(rel: str) -> str:
         or "/commands/" in rel
         or "/agents/" in rel
         or "/hooks/" in rel
-        or rel in ("hosts/codex/codex-host.py", "hosts/opencode/opencode-host.py", "hosts/opencode/exoma.js")
+        or rel in ("hosts/codex/codex-host.py", "hosts/opencode/opencode-host.py", "hosts/opencode/exoma.js",
+                   "hosts/omp/exoma.js", "hosts/omp/omp-host.py")
         else "merge"
     )
 

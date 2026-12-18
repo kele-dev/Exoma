@@ -150,6 +150,30 @@ PROFILES: dict[str, HostProfile] = {
         ),
         skill_path="~/.config/opencode/skills/exoma-<name>/SKILL.md",
     ),
+    "omp": HostProfile(
+        name="omp",
+        command_prefix="/skill:exoma-",
+        runner_form="bare",
+        shell_tool="the native `bash` tool (not PowerShell)",
+        # Blocking unless the user turned on omp's `async.enabled` or bash auto-background.
+        background="blocking",
+        delegated_run=(
+            "Run the runner through omp's native `bash` tool with `timeout: 3600` (the default 300 "
+            "seconds can cut a delegation short). If omp runs it as a background job instead (the "
+            "user turned on async or auto-background), collect that same job: call `wait`, which "
+            "takes no arguments and waits only for this session's own jobs, or, in the interactive "
+            "top-level session where omp says to end the turn, end it and let the job's completion "
+            "start the next turn. Do not rerun it or background it in the shell. Read the returned "
+            "output_path (result.json), then acknowledge its receipt with delegate-ack. The bash tool "
+            "uses POSIX syntax on Windows too: no PowerShell call operator. Keep host approvals intact; "
+            "Exoma does not bypass them."
+        ),
+        ask_user=(
+            "Use omp's `ask` tool in the main interactive session. If it is unavailable, ask in "
+            "the reply with numbered options and wait; do not invent a tool or delegate approval."
+        ),
+        skill_path="skill://exoma-<name>",
+    ),
 }
 
 HOSTS = tuple(PROFILES)
@@ -223,6 +247,8 @@ def skill_ref_path(host: str, skill: str, filename: str) -> str:
         return f"~/.codex/skills/exoma-{skill}/references/{filename}"
     if host == "opencode":
         return f"exoma-{skill}-{filename.removesuffix('.md')}"
+    if host == "omp":
+        return f"skill://exoma-{skill}/references/{filename}"
     raise ValueError(f"unknown host: {host}")
 
 
@@ -310,8 +336,9 @@ def render_contract(text: str, host: str) -> str:
         "{{SKILL_PATH}}": profile.skill_path,
         "{{CMD_PREFIX}}": profile.command_prefix,
         "{{HOST_CONFIG}}": {"claude": "~/.claude", "codex": "~/.codex",
-                            "agy": "~/.gemini/antigravity-cli", "opencode": "~/.config/opencode"}[host],
-        "{{MAIN_HOST_OPTION}}": " --main-host codex" if host == "codex" else "",
+                            "agy": "~/.gemini/antigravity-cli", "opencode": "~/.config/opencode",
+                            "omp": "~/.omp/agent"}[host],
+        "{{MAIN_HOST_OPTION}}": f" --main-host {host}" if host in ("codex", "omp") else "",
         "{{QUESTION_TOOL}}": "AskUserQuestion" if host == "claude" else "the available user-input tool",
         "{{MULTI_CHOICE}}": "AskUserQuestion multiSelect" if host == "claude" else
                             "the available user-input tool (ask per endpoint or accept an explicit list)",

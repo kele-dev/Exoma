@@ -220,6 +220,7 @@ from tests.checks.manifest import (  # noqa: E402
     _test_package_artifacts_dispatch,
 )
 from tests.checks.codex_write_probe import _test_codex_sandbox_blocks_writes  # noqa: E402
+from tests.checks.omp_host import _test_omp_host_contract  # noqa: E402
 from tests.checks.atomic_writers import (  # noqa: E402
     _test_atomic_helpers_keep_their_contract,
     _test_every_writer_outlasts_a_held_file,
@@ -280,6 +281,7 @@ SUITES: dict[str, tuple] = {
     "statusline": (_test_statusline_failed_calls_are_not_estimates, "a failed call is counted beside the calls, never as an estimate"),
     "provider-seam": (_test_provider_seam, "adapter registry and provider resolution"),
     "omp-provider": (_test_omp_provider, "omp JSON lifecycle, usage, failures, model requirement and enforced read-only tool argv"),
+    "omp-host": (_test_omp_host_contract, "isolated omp install, home resolution, native command gates, runner collection, session lifecycle and uninstall"),
     "provider-threads": (_test_provider_threads_are_kept_per_provider, "a provider thread is resumed only by the provider that issued it"),
     "atomic-write-held": (_test_atomic_write_outlasts_a_held_file, "a reader briefly holding a file does not lose an atomic write"),
     "atomic-helpers": (_test_atomic_helpers_keep_their_contract, "atomic text/bytes helpers: newline, fsync, mode, no temp left on failure"),

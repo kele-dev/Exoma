@@ -14,6 +14,17 @@ from exoma.config.hosts import HOOK_DATA_FILES
 from exoma.config.providers import PROVIDER_BUNDLES
 from exoma.core.workspace.workspace_paths import read_json_file
 
+
+def _omp_home(home: Path) -> Path:
+    """omp's active agent directory; an invalid profile name (omp refuses to start with
+    one) falls back to the default directory so a report still names a real path."""
+    from exoma._bundle.config.hosts.claude.hooks.workflow_policy import omp_agent_dir
+
+    try:
+        return Path(omp_agent_dir(os.environ, home))
+    except ValueError:
+        return home / ".omp" / "agent"
+
 # Provider files an adapter reads straight from the package (`package_files` in
 # config/providers.py): in the manifest for freshness, never installed.
 _PACKAGE_ONLY = frozenset(
@@ -30,8 +41,13 @@ def _expand_home(template: str, project_root: Path | str | None = None) -> str:
     user's home — now only the opencode.json boundary. With no project root known it
     degrades to home, so a caller without a workspace still resolves to a real path
     instead of a literal `{{PROJECT_ROOT}}` directory.
+
+    `{{OMP_HOME}}` is omp's active agent directory, resolved as the installer and the omp
+    hook resolve it (a profile or PI_CODING_AGENT_DIR moves it off ~/.omp/agent).
     """
     text = str(template).replace("{{HOME}}", os.path.expanduser("~"))
+    if "{{OMP_HOME}}" in text:
+        text = text.replace("{{OMP_HOME}}", _omp_home(Path(os.path.expanduser("~"))).as_posix())
     if "{{PROJECT_ROOT}}" in text:
         text = text.replace(
             "{{PROJECT_ROOT}}",
@@ -147,6 +163,8 @@ def _fallback_hosts(home: Path) -> list[str]:
             chosen.append("codex")
     if (home / ".config" / "opencode" / "plugins" / "exoma.js").is_file():
         chosen.append("opencode")
+    if (_omp_home(home) / "extensions" / "exoma.js").is_file():
+        chosen.append("omp")
     return chosen
 
 
@@ -487,7 +505,9 @@ def _bundle_integrity(
         *(f"{stem}.{ext}" for stem in ("session-bind", "intent-gate-set", "intent-gate-check") for ext in ("sh", "py")),
     ]
     hook_target = _installed_path_for(f"{host_dir('claude')}/hooks", targets, project_root)
-    if hook_target is not None:
+    # Only a Claude install ships these hook scripts; another host's install (omp alone,
+    # say) has no reason to carry them, so their absence there is not a missing hook.
+    if "claude" in hosts and hook_target is not None:
         result["hooks_installed"] = all(
             (hook_target / h).is_file() for h in required_hooks
         )
@@ -673,4 +693,16 @@ def _host_status(home: Path | None = None) -> dict:
             if not (opencode / rel).is_file():
                 missing.append("~/.config/opencode/" + rel)
         result["hosts"]["opencode"] = {"missing": missing, "plugin_load": "restart opencode after an install"}
+    if "omp" in chosen:
+        omp = _omp_home(home)
+        missing = []
+        for rel in ("extensions/exoma.js", "exoma/CONTRACT.md", "exoma/hooks/omp-host.py",
+                    *(f"exoma/hooks/{name}" for name in HOOK_DATA_FILES),
+                    "skills/exoma-doctor/SKILL.md", "skills/exoma-execute/SKILL.md"):
+            if not (omp / rel).is_file():
+                missing.append((omp / rel).as_posix())
+        result["hosts"]["omp"] = {
+            "missing": missing,
+            "extension_load": "restart omp after an install; file presence does not prove the extension is active",
+        }
     return result

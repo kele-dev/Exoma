@@ -1338,6 +1338,37 @@ def load_intent_map(hook_dir):
 # install from before the file), the old discovery below still answers.
 
 
+_OMP_PROFILE_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+_WINDOWS_RESERVED = re.compile(r"^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$", re.I)
+
+
+def omp_agent_dir(environ, home):
+    """omp's active agent directory, resolved as omp resolves it (packages/utils/src/
+    dirs.ts): `PI_CONFIG_DIR` is a directory name under home (default `.omp`); a named
+    profile (`OMP_PROFILE`, else `PI_PROFILE`; blank or `default` means none) is
+    `<root>/profiles/<name>/agent` and ignores `PI_CODING_AGENT_DIR`; without a profile
+    `PI_CODING_AGENT_DIR` wins over `<root>/agent`. One resolver for the installer and the
+    omp hook, so both name the same directory. An invalid profile name raises ValueError,
+    as omp itself refuses to start with one.
+    """
+    home = str(home)
+    # omp joins the name onto home with node's path.join, which keeps home even when the
+    # name starts with a separator; os.path.join would drop home there.
+    name = (environ.get("PI_CONFIG_DIR") or ".omp").lstrip("/\\") or ".omp"
+    root = os.path.normpath(os.path.join(home, name))
+    raw = environ.get("OMP_PROFILE")
+    if raw is None:
+        raw = environ.get("PI_PROFILE")
+    profile = (raw or "").strip()
+    if profile and profile != "default":
+        if (profile.endswith(".") or not _OMP_PROFILE_NAME.match(profile)
+                or _WINDOWS_RESERVED.match(profile)):
+            raise ValueError("invalid OMP profile name: %r" % raw)
+        return os.path.join(root, "profiles", profile, "agent")
+    override = environ.get("PI_CODING_AGENT_DIR")
+    return os.path.abspath(override) if override else os.path.join(root, "agent")
+
+
 def load_host_profile(hook_dir):
     return read_json(os.path.join(hook_dir or "", "host-profile.json")) or {}
 

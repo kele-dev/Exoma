@@ -31,6 +31,8 @@ from exoma.installer.base import (
     CODEX_HOST_INSTRUCTIONS,
     OPENCODE_HOOKS_PREFIX,
     OPENCODE_HOST_INSTRUCTIONS,
+    OMP_HOOKS_PREFIX,
+    omp_home,
     opencode_home,
     CLAUDE_HOOKS_PREFIX,
     CLAUDE_HOST,
@@ -156,7 +158,8 @@ def _uninstall_files(plan: Plan, apply: bool, backup_root: Path, keep_hooks: boo
         path = Path(dest)
         if not path.is_file():
             continue
-        if keep_hooks and key.startswith((HOOKS_PREFIX, AGY_HOOKS_PREFIX, CODEX_HOOKS_PREFIX, OPENCODE_HOOKS_PREFIX)):
+        if keep_hooks and key.startswith((HOOKS_PREFIX, AGY_HOOKS_PREFIX, CODEX_HOOKS_PREFIX,
+                                          OPENCODE_HOOKS_PREFIX, OMP_HOOKS_PREFIX)):
             kept_hooks += 1
             continue
         hashes = (known.get(dest) or {}).get("hashes") or set()
@@ -367,9 +370,26 @@ def _opencode_plugin_removable(plan: Plan) -> bool:
     hook scripts must then stay too (the caller keeps that family), or the plugin's every
     call fails open and the gates are silently gone.
     """
+    return _shim_removable(opencode_home() / "plugins" / "exoma.js", plan)
+
+
+def _omp_extension_removable(plan: Plan) -> bool:
+    """False while extensions/exoma.js is there but is not a file an install wrote: the
+    same reason as the OpenCode plugin, for omp-host.py."""
+    try:
+        extension = omp_home() / "extensions" / "exoma.js"
+    except ValueError:
+        # An invalid OMP_PROFILE: omp itself will not start with it, but the extension of
+        # the directory it would name cannot be checked, so its hooks stay.
+        plan.warn("OMP_PROFILE names no valid omp profile, so omp's extension could not be checked; "
+                  "its hook scripts were kept")
+        return False
+    return _shim_removable(extension, plan)
+
+
+def _shim_removable(plugin: Path, plan: Plan) -> bool:
     from exoma.installer.stale import previously_installed
 
-    plugin = opencode_home() / "plugins" / "exoma.js"
     if not plugin.is_file():
         return True
     hashes = (previously_installed().get(str(plugin)) or {}).get("hashes") or set()
@@ -402,6 +422,11 @@ def withdraw_host(
         # so the stale prune that follows removes it with the hook it calls.
         _uninstall_text(opencode_home() / "AGENTS.md", OPENCODE_HOST_INSTRUCTIONS, plan, apply, backup_root)
         return _opencode_plugin_removable(plan), agy_rules
+    if host == "omp":
+        # No merged part: the extension and the contract are whole files the prune removes.
+        # An edited extension survives the prune and still calls omp-host.py, so then the
+        # hook scripts stay too.
+        return _omp_extension_removable(plan), agy_rules
     _uninstall_text(HOME / ".gemini" / "GEMINI.md", AGY_HOST_INSTRUCTIONS, plan, apply, backup_root)
     clean = _uninstall_agy_hooks(plan, apply, backup_root)
     return clean, _install_agy_permissions(False, agy_rules, plan, apply, backup_root)
@@ -432,12 +457,14 @@ def run_uninstall(apply: bool) -> int:
     codex_clean = _uninstall_codex_hooks(plan, apply, backup_root)
     _uninstall_codex_grant(plan, apply, backup_root)
     opencode_clean = _opencode_plugin_removable(plan)
+    omp_clean = _omp_extension_removable(plan)
     # Read before the mode file goes below: it names the rules Exoma added.
     from exoma.installer.rollback import _stored_agy_permissions
 
     rules_left = _install_agy_permissions(False, _stored_agy_permissions()[1], plan, apply, backup_root)
     _uninstall_files(plan, apply, backup_root,
-                     keep_hooks=not (settings_clean and agy_clean and codex_clean and opencode_clean))
+                     keep_hooks=not (settings_clean and agy_clean and codex_clean and opencode_clean
+                                     and omp_clean))
     # Receipted like everything else: a rollback that restored the files but not the mode
     # would reinstall the other intent mode, and one without the ledger could no longer tell
     # the workflow's files from the user's.
