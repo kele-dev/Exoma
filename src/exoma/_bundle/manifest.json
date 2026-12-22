@@ -105,8 +105,8 @@
     },
     {
       "path": "hosts/claude/skills/provider.md",
-      "sha256": "cdb2ca41a9ad9d0f3284e4139afaff5cce0ce77cee932d8493c5cf74866d652e",
-      "bytes": 8475,
+      "sha256": "c907d4d8af094b12a6dbc2c73e687a64475d6e1c2dc66b77571c340202adaee4",
+      "bytes": 8608,
       "merge": "replace",
       "component": "prompt_bundle"
     },

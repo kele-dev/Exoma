@@ -12,7 +12,7 @@ the package, `src/exoma/` in the repository.
 Two roles, strictly separated:
 
 - **main_agent** — the agent you use (Claude Code, Agy, Codex CLI, or OpenCode). Orchestrator, user interface, and the **only** one allowed to write files.
-- **second_agent** — the selected provider (OpenCode, Codex, Agy, Claude Code, or OMP), a **read-only** evidence gatherer by role. Not the final answer. Only OpenCode enforces the secret-file read boundary; each provider's write boundary differs, see [Security](security.md).
+- **second_agent** — the selected provider (OpenCode, Codex, Agy, Claude Code, or OMP), a **read-only** evidence gatherer by role. Not the final answer. OpenCode, Codex and Claude Code calls cannot write, OMP exposes only read tools, and Agy writes are detected afterwards. Only OpenCode also denies secret-file reads. See [Security](security.md).
 
 Terms: `main_agent` and `second_agent` are the identifiers the runtime, hooks, skills and
 JSON fields use. Prose elsewhere may say *primary agent* and *second agent* (or *secondary
@@ -1731,7 +1731,7 @@ For OMP, use `/.provider omp <provider/model> [effort]`, or pass the quoted runn
 (`omp`); the model selector's provider prefix chooses a model configured in OMP. Quote
 pipe-separated payloads so the shell does not interpret them as pipelines.
 
-Reliability keys (v1.4.2):
+Reliability keys (v1.4.3):
 
 | Key | Default | Meaning |
 | --- | --- | --- |

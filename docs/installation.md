@@ -17,10 +17,11 @@ it again. Every installer flag, target file and hook is listed in the
 >   result has been collected and acknowledged.
 > - **`~/.claude/skills`, `commands`, `hooks`** receive the workflow's files.
 > - **The secondary agent's own configuration** gains a marked block in its `AGENTS.md`
->   (opencode, codex, agy) and, for opencode, a merged permission policy in `opencode.json`.
+>   (opencode, codex) or its own Exoma file (agy, claude) and, for opencode, a merged permission
+>   policy in `opencode.json`.
 >   OMP receives a separate second-agent contract under `~/.omp/agent/exoma/`; its tool
 >   restrictions and configuration overlay apply per delegated call, not as host hooks.
-> - **Agy, where it is installed** (a `~/.gemini` directory exists): `~/.gemini/GEMINI.md`
+> - **Agy, when you choose it as a host:** `~/.gemini/GEMINI.md`
 >   gains the `EXOMA-HOST` block and `~/.gemini/config/hooks.json` the `exoma` hook, so Agy
 >   can be the primary agent too. Agy loads both on every run, its own sessions included
 >   ([reference, "Hosts"](reference.md#hosts)).
@@ -101,7 +102,7 @@ An install writes; `--dry-run` previews it. Then pick how the workflow switches 
 On a terminal the installer asks once which secondary agent every chosen host should use and
 lists the models that agent's CLI offers now; `--provider`/`--model` skip the question. One
 project can switch later with `/.provider`. If unsure, choose
-opencode, the only provider whose secret-file read boundary is enforced. The host, the mode and each
+opencode, the only provider that also denies secret-file reads ([Security](security.md)). The host, the mode and each
 host's second agent are remembered for later upgrades; run the other flag to switch. The browser
 extra for `/.verify-browser` is installed only with `--with-e2e`.
 
