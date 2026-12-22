@@ -24,10 +24,9 @@ from importlib import resources
 from pathlib import Path
 
 from exoma.adapters.providers.codex_adapter import (
-    CodexAdapter, _argv_meta, _matches, _RATE_LIMIT_SIGNS, _STREAM_FAIL_SIGNS,
+    CodexAdapter, MAX_CAPTURE_CHARS, _argv_meta, _matches, _RATE_LIMIT_SIGNS, _STREAM_FAIL_SIGNS,
 )
 from exoma.adapters.shared.redaction import make_error, make_ok
-from exoma.adapters.shared.usage import merge_usage
 from exoma.config.providers import OMP_OVERLAY, OMP_THINKING_LEVELS, effort_args
 from exoma.config.settings import DEFAULT_TIMEOUT_SECONDS
 from exoma.config.verification_policy import render_verification_guidance
@@ -48,15 +47,82 @@ def _events(text):
             yield value
 
 
-def _assistant_messages(text):
-    for event in _events(text):
-        message = event.get("message")
-        if event.get("type") == "message_end" and isinstance(message, dict) and message.get("role") == "assistant":
-            yield message
-
-
 def _count(value):
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+class _OmpUsageCapture:
+    """Count message_end once, retaining at most one bounded JSONL event.
+
+    The transport feeds readline fragments, not necessarily whole events. If an event
+    cannot be read in full, no sum from the remaining stream is a complete measurement.
+    """
+
+    def __init__(self):
+        self.parts = []
+        self.size = 0
+        self.complete = True
+        self.total = None
+        self.messages = 0
+
+    def feed(self, fragment):
+        if not self.complete:
+            return
+        self.size += len(fragment)
+        if self.size > MAX_CAPTURE_CHARS:
+            self.complete = False
+            self.parts.clear()
+            return
+        self.parts.append(fragment)
+        if fragment.endswith("\n"):
+            self._event("".join(self.parts))
+            self.parts.clear()
+            self.size = 0
+
+    def _event(self, text):
+        if not text.strip():
+            return
+        try:
+            event = json.loads(text)
+        except (ValueError, RecursionError):
+            self.complete = False
+            return
+        if not isinstance(event, dict):
+            self.complete = False
+            return
+        message = event.get("message")
+        if (event.get("type") != "message_end" or not isinstance(message, dict)
+                or message.get("role") != "assistant"):
+            return
+        raw = message.get("usage")
+        raw = raw if isinstance(raw, dict) else {}
+        # OMP input excludes both cache buckets; Exoma input includes them.
+        buckets = [_count(raw.get(key)) for key in ("input", "cacheRead", "cacheWrite")]
+        usage = {"input_tokens": sum(buckets) if all(v is not None for v in buckets) else None,
+                 "output_tokens": _count(raw.get("output")),
+                 "cached_input_tokens": _count(raw.get("cacheRead")),
+                 "reasoning_tokens": _count(raw.get("reasoningTokens"))}
+        if not self.messages:
+            self.total = usage
+        else:
+            # A missing count for any request makes that entire field unknown, not
+            # the sum of just the requests that happened to report it.
+            self.total = {key: self.total[key] + value
+                          if self.total[key] is not None and value is not None else None
+                          for key, value in usage.items()}
+        self.messages += 1
+
+    def finish(self, drained=True):
+        # An unfinished stdout reader may still be feeding: do not touch its buffers.
+        if not drained:
+            return {"provider_usage": None, "provider_usage_complete": False}
+        if self.complete and self.parts:
+            self._event("".join(self.parts))
+            self.parts.clear()
+        usage = self.total if self.complete else None
+        if usage is not None and not any(value is not None for value in usage.values()):
+            usage = None
+        return {"provider_usage": usage, "provider_usage_complete": self.complete}
 
 
 def _bundle_file(name):
@@ -113,20 +179,13 @@ class OmpAdapter(CodexAdapter):
 
     @staticmethod
     def extract_usage(text):
-        total = None
-        for message in _assistant_messages(text):
-            raw = message.get("usage")
-            if not isinstance(raw, dict):
-                continue
-            # OMP input excludes both cache buckets; Exoma input includes them.
-            buckets = [_count(raw.get(key)) for key in ("input", "cacheRead", "cacheWrite")]
-            usage = {"input_tokens": sum(buckets) if all(v is not None for v in buckets) else None,
-                     "output_tokens": _count(raw.get("output")),
-                     "cached_input_tokens": _count(raw.get("cacheRead")),
-                     "reasoning_tokens": _count(raw.get("reasoningTokens"))}
-            if any(value is not None for value in usage.values()):
-                total = merge_usage(total, usage)
-        return total
+        capture = _OmpUsageCapture()
+        for fragment in ensure_text(text).splitlines(keepends=True):
+            capture.feed(fragment)
+        return capture.finish()["provider_usage"]
+
+    def _new_usage_capture(self):
+        return _OmpUsageCapture()
 
     def _command_guard(self, work_dir):
         name = Path(str(self.command)).name.lower()

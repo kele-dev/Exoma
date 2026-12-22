@@ -1652,6 +1652,12 @@ is not a read boundary. Fresh calls use an explicit session UUID and project-loc
 `.workflow/data/omp-sessions/`; continuation resumes the captured OMP session with the
 same restrictions, not an ambient host session.
 
+OMP counts usage once per assistant `message_end` across the full stdout stream, even
+when only the last 4,000,000 characters of output are retained. `provider_usage_complete`
+describes stream capture, not whether the provider supplied every token counter. If an
+event cannot be parsed or exceeds the capture limit, or output is not fully drained,
+usage is unavailable rather than a partial total.
+
 `codex`, `agy`, `claude` and `omp` are reported by `doctor` as `not_enforceable` with `trusted: true`: each can read every project file and receive the full process environment — avoiding secrets is the agent's obligation, not runtime enforcement. Selecting one needs no authorization variable or config key. The `/.provider` catalog gives each provider a `boundary_warning` (null for opencode) — `providers.provider_boundary_warning`, worded from the provider's `boundary`: codex "can read every file", agy "can read AND write every file" — and the picker quotes it in one confirmation question before applying. Every apply of such a provider, including direct mode (`/.provider <provider> ...`) and `exoma install --provider`, which ask nothing, returns the same text first in `meta.warnings` (the installer prints it as a plan warning). The read-risk acknowledgement is prompt-level, not runtime-enforced.
 
 The write side is reported separately. `doctor` writes `checks.second_agent_write_boundary` (`{provider, writes}`) and, only for `writes: unbounded` (`agy`), one additional `WARNING: second_agent provider '<p>' can WRITE ...` in `recommended_fixes` — still not an issue. Every delegated result that reaches the provider stage (success or failure) carries `meta.provider_boundary` (`{reads, writes}`), and for `agy` also `meta.provider_write_warning`.

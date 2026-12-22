@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from exoma.adapters.contract.registry import resolve_adapter
+from exoma.adapters.providers.codex_adapter import MAX_CAPTURE_CHARS
 from exoma.adapters.shared.stream import StreamTracker
 from exoma.config.providers import provider_boundary
 from exoma.config.verification_policy import render_verification_routing
@@ -82,6 +83,19 @@ def _test_omp_provider():
         two = _stream() + json.dumps({"type": "message_end", "message": _message("second")}) + "\n"
         assert_true(adapter.extract_usage(two)["input_tokens"] == 66, "all assistant requests counted across tool turns")
         assert_true(adapter.extract_usage(_stream(_message(usage={}))) is None, "unreported usage is unknown, not zero")
+        partial = adapter.extract_usage(_stream() + _stream(_message(usage={"output": 5})))
+        assert_true(partial == {"input_tokens": None, "output_tokens": 12,
+                                "cached_input_tokens": None, "reasoning_tokens": None},
+                    "a missing request count cannot become a falsely complete total")
+        assert_true(adapter.extract_usage(_stream() + _stream(_message(usage={}))) is None,
+                    "an entirely unreported request cannot be omitted from billed totals")
+        assert_true(adapter.extract_usage(_stream() + '{"type":"message_end"') is None,
+                    "a broken trailing event cannot leave a supposedly complete usage total")
+        unfinished = adapter._new_usage_capture()
+        for fragment in _stream().splitlines(keepends=True):
+            unfinished.feed(fragment)
+        assert_true(unfinished.finish(drained=False) == {"provider_usage": None, "provider_usage_complete": False},
+                    "an undrained transport never publishes its partial usage")
         assert_true(adapter.clean_output(_stream(_message(content=[{"type": "thinking", "thinking": "private"}, {"type": "text", "text": "answer"}]))) == "answer", "thinking and tools cannot leak into evidence")
         assert_true(adapter.extract_session_id('{"type":"tool_execution_end","id":"'+_SESSION+'"}') is None, "unrelated event ID cannot become resumable OMP identity")
         assert_true(adapter.clean_output("plain text fallback") == "", "non-protocol text is not accepted as completed evidence")
@@ -120,6 +134,44 @@ def _test_omp_provider():
         outcome = adapter._popen_capture([sys.executable, "-c", script], "small prompt", tmp, 3, "agent", live.append)
         assert_true(outcome["returncode"] == 0 and live == [_SESSION], "live OMP header captured by inherited transport")
         assert_true(adapter.last_call_meta["provider_usage"] == usage and adapter.last_call_meta["semantic_progress_supported"], "OMP usage and semantic telemetry survive transport")
+
+        # Cross the real tail cap, with individual JSON records also spanning transport
+        # reads. Only message_end counts; the final turn/agent events repeat its usage.
+        final = _message("final evidence", usage={"input": 2, "cacheRead": 3, "cacheWrite": 5,
+                                                  "output": 11, "reasoningTokens": 1})
+        script = ("import json,sys; sys.stdin.read(); "
+                  "sys.stdout.write(" + repr(_stream()) + ".replace('\"answer\"',json.dumps('x'*100000))); "
+                  "padding=json.dumps({'type':'tool_execution_end','result':'x'*100000})+'\\n'; "
+                  "sys.stdout.write(padding*42); "
+                  "sys.stdout.write(" + repr(_stream(final, session=False)) + ")")
+        outcome = adapter._popen_capture([sys.executable, "-c", script], "question", tmp, 5, "agent", live.append)
+        expected = {"input_tokens": 43, "output_tokens": 18,
+                    "cached_input_tokens": 23, "reasoning_tokens": 3}
+        assert_true(outcome["returncode"] == 0 and outcome["output_complete"]
+                    and adapter.last_call_meta["capture_truncated"], "synthetic OMP output crosses the actual transport cap")
+        assert_true(len(outcome["stdout"]) <= MAX_CAPTURE_CHARS + 100
+                    and "earlier stdout dropped" in outcome["stdout"]
+                    and adapter.clean_output(outcome["stdout"]) == "final evidence", "bounded stdout keeps the final evidence")
+        assert_true(adapter.last_call_meta["provider_usage"] == expected
+                    and adapter.last_call_meta["provider_usage_complete"],
+                    "usage includes evicted requests exactly once, independently of tail retention")
+        assert_true(adapter.extract_usage(outcome["stdout"]) is None,
+                    "a truncated tail alone cannot claim complete invocation usage")
+
+        # One oversized event cannot be buffered without bound or silently skipped.
+        # The final evidence remains usable, but no partial provider total is published.
+        script = ("import json,sys; sys.stdin.read(); "
+                  "sys.stdout.write(" + repr(_stream()) + "); "
+                  "huge=" + repr(_message()) + "; huge['content'][0]['text']='x'*" + str(MAX_CAPTURE_CHARS) + "; "
+                  "print(json.dumps({'type':'message_end','message':huge})); "
+                  "sys.stdout.write(" + repr(_stream(final, session=False)) + ")")
+        with patch.object(adapter, "_build_args", return_value=[sys.executable, "-c", script]):
+            oversized = adapter.run("question", {}, model=model, work_dir=tmp)
+        assert_true(oversized["ok"] and oversized["content"] == "final evidence",
+                    "oversized earlier events do not discard completed final evidence")
+        assert_true(oversized["meta"]["provider_usage"] is None
+                    and not oversized["meta"]["provider_usage_complete"],
+                    "an oversized event marks usage incomplete rather than publishing a partial total")
 
         now = [0]
         tracker = StreamTracker("omp", tmp, clock=lambda: now[0])
