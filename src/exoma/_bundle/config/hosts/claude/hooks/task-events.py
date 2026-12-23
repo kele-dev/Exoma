@@ -221,10 +221,51 @@ def log_diagnostic(root, event, session_id, stage, reason):
         release_lock(lock_fh)
 
 
+class _WindowsJob:
+    """Retain Git descendants even if taskkill stalls or their parent exits.
+
+    Assignment follows Popen, so this is best-effort, not a sandbox. A child
+    spawned before assignment may escape; keep the existing tree-kill fallback.
+    """
+
+    def __init__(self, proc):
+        self.handle = None
+        if os.name != "nt":
+            return
+        import ctypes
+        from ctypes import wintypes
+        self.api = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.api.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        self.api.CreateJobObjectW.restype = wintypes.HANDLE
+        self.api.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        self.api.AssignProcessToJobObject.restype = wintypes.BOOL
+        self.api.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        self.api.TerminateJobObject.restype = wintypes.BOOL
+        self.api.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.api.CloseHandle.restype = wintypes.BOOL
+        handle = self.api.CreateJobObjectW(None, None)
+        if handle:
+            if self.api.AssignProcessToJobObject(handle, int(proc._handle)):
+                self.handle = handle
+            else:
+                self.api.CloseHandle(handle)
+
+    def terminate(self):
+        return bool(self.handle and self.api.TerminateJobObject(self.handle, 1))
+
+    def close(self):
+        if self.handle:
+            self.api.CloseHandle(self.handle)
+            self.handle = None
+
+
 def kill_process_tree(proc):
     """Best-effort process-tree termination without blocking on grandchild pipes."""
     try:
         if os.name == "nt":
+            job = getattr(proc, "_task_events_job", None)
+            if job is not None and job.terminate():
+                return
             info, flags = hidden_window()
             try:
                 subprocess.run(
@@ -302,6 +343,7 @@ def git_out(root, *args, deadline=None, capture_err=False):
     git_bin = shutil.which("git") or "git"
     info, flags = hidden_window()
     git_env = {**os.environ, "LC_ALL": "C", "LANG": "C"}
+    job = None
     try:
         with tempfile.TemporaryFile() as out_fh, tempfile.TemporaryFile() as err_fh:
             proc = subprocess.Popen(
@@ -313,6 +355,8 @@ def git_out(root, *args, deadline=None, capture_err=False):
                 startupinfo=info, creationflags=flags,
                 start_new_session=(os.name != "nt"),
             )
+            job = _WindowsJob(proc)
+            proc._task_events_job = job
             wait_remaining = GIT_DEADLINE_SECONDS if deadline is None else deadline - time.monotonic()
             if wait_remaining <= 0:
                 kill_process_tree(proc)
@@ -333,6 +377,9 @@ def git_out(root, *args, deadline=None, capture_err=False):
             return (stdout_text, None, 0, "") if capture_err else (stdout_text, None)
     except OSError:
         return (None, "git_spawn_error", None, "") if capture_err else (None, "git_spawn_error")
+    finally:
+        if job is not None:
+            job.close()
 
 
 def snapshot_path(root, payload):

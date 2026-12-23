@@ -1176,6 +1176,30 @@ def _check_snapshot_recovery_retry_attribution_deadline_and_cleanup() -> None:
             time.sleep(0.05)
         assert_true(not _pid_alive(grandchild_pid), f"grandchild pid {grandchild_pid} must be terminated on timeout")
 
+        if os.name == "nt":
+            # taskkill has its own bounded deadline and may time out under load.
+            # Cleanup must not depend on that utility completing its tree walk.
+            gc_pid_file.unlink()
+            real_run = subprocess.run
+
+            def stalled_taskkill(argv, *args, **kwargs):
+                if argv[0] == "taskkill":
+                    raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+                return real_run(argv, *args, **kwargs)
+
+            with patch.dict(os.environ, {"PATH": f"{shim_gc}{os.pathsep}{os.environ.get('PATH', '')}"}), \
+                    patch.object(mod.subprocess, "run", stalled_taskkill):
+                started = time.monotonic()
+                _, error = mod.git_out(str(project), "rev-parse", "HEAD", deadline=started + 2.0)
+            grandchild_pid = int(gc_pid_file.read_text(encoding="utf-8").strip())
+            assert_true(error == "git_timeout" and time.monotonic() - started < 4.5,
+                        "a stalled taskkill must preserve the bounded Git timeout contract")
+            wait_end = time.monotonic() + 2.0
+            while time.monotonic() < wait_end and _pid_alive(grandchild_pid):
+                time.sleep(0.05)
+            assert_true(not _pid_alive(grandchild_pid),
+                        "timeout must terminate the grandchild even when taskkill cannot complete")
+
         # 6) Blank lines from concurrent newline probe must NOT count as invalid_rows in tasks.jsonl.
         stream = project / ".workflow" / "data" / "tasks.jsonl"
         stream.write_text(
