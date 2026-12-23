@@ -243,24 +243,36 @@ def handle(event, payload):
     return {}
 
 
-def main(argv=None):
-    event = (sys.argv if argv is None else argv)[1:] or [""]
-    if event[0] not in EVENTS:
-        sys.stdout.write("{}")
-        return 0
+def _dispatch(event, raw, fail_closed=False):
     try:
-        payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-        out = handle(event[0], payload if isinstance(payload, dict) else {})
+        payload = json.loads(raw.decode("utf-8"))
+        if fail_closed and not isinstance(payload, dict):
+            raise ValueError("tool check payload must be an object")
+        return handle(event, payload if isinstance(payload, dict) else {})
     except Exception:
         try:
             path = AGENT / "exoma" / "hook-errors.log"
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("a", encoding="utf-8") as stream:
-                stream.write(event[0] + "\n" + traceback.format_exc() + "\n")
+                stream.write(event + "\n" + traceback.format_exc() + "\n")
         except OSError:
             pass
-        out = {}
-    sys.stdout.write(json.dumps(out))
+        return {"deny": "[EXECUTION GATE] Exoma's hook failed. Check exoma/hooks/hook-errors.log and retry."} if fail_closed else {}
+
+
+def main(argv=None):
+    event = (sys.argv if argv is None else argv)[1:] or [""]
+    if event[0] == "PreToolUseStream":
+        # Private stdin/stdout pipes only; no socket, shared endpoint, or permission cache.
+        # Re-evaluate binding, policy and files on every request, as in one-shot mode.
+        for line in sys.stdin.buffer:
+            sys.stdout.write(json.dumps(_dispatch("PreToolUse", line, fail_closed=True)) + "\n")
+            sys.stdout.flush()
+        return 0
+    if event[0] not in EVENTS:
+        sys.stdout.write("{}")
+        return 0
+    sys.stdout.write(json.dumps(_dispatch(event[0], sys.stdin.buffer.read())))
     return 0
 
 

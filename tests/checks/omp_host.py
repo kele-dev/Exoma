@@ -114,12 +114,128 @@ for (const [mode, prompt, reason, blocked] of [
   if (mode === 'rpc') handlers.input({ text: 'ordinary question' }, ctx);
   handlers.before_agent_start({ prompt, reason }, ctx);
   const gate = (toolName, input) => handlers.tool_call({ toolName, input }, ctx);
-  assert.equal(!!gate('read', { path: 'app.py' })?.block, blocked, `${mode}: ${prompt}`);
-  assert.ok(gate('bash', { command: 'git commit -m change' })?.block, 'print text cannot grant approval');
+  assert.equal(!!(await gate('read', { path: 'app.py' }))?.block, blocked, `${mode}: ${prompt}`);
+  assert.ok((await gate('bash', { command: 'git commit -m change' }))?.block, 'print text cannot grant approval');
 }
+handlers.session_shutdown();
 '''
     proc = subprocess.run([shutil.which("node"), "--input-type=module", "-e", script,
                            str(agent / "extensions" / "exoma.js")], cwd=root, env=env,
+                          capture_output=True, text=True, timeout=30, **no_console())
+    assert_true(proc.returncode == 0, proc.stderr)
+
+
+def _check_omp_worker(root, agent, env):
+    script = r'''
+import assert from 'node:assert/strict';
+import cp from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import { once } from 'node:events';
+import { readFileSync, writeFileSync, mkdirSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
+const children = [];
+const spawn = cp.spawn;
+let fault;
+cp.spawn = (...args) => {
+  if (fault === 'spawn') { fault = undefined; throw new Error('spawn failed'); }
+  const child = spawn(...args);
+  children.push(child);
+  if (fault === 'hang') child.stdin.write = () => true;
+  if (fault === 'malformed') child.stdin.write = () => {
+    child.stdout.emit('data', Buffer.from('not-json\n')); return true;
+  };
+  if (fault === 'exit') child.stdin.write = () => { child.kill(); return true; };
+  fault = undefined;
+  return child;
+};
+syncBuiltinESMExports();
+const { default: install } = await import('data:text/javascript;base64,' + readFileSync(process.argv[1]).toString('base64'));
+const handlers = {};
+install({ setLabel() {}, on(name, fn) { handlers[name] = fn; } });
+const root = process.cwd(), agent = process.argv[2];
+const other = join(root, 'worker-other');
+mkdirSync(join(other, '.workflow'), { recursive: true });
+const context = (sid, cwd = root) => ({ cwd, mode: 'rpc', sessionManager: { getSessionId: () => sid } });
+const a = context('worker-a'), b = context('worker-b', other);
+const gate = (ctx, toolName, input = {}) => handlers.tool_call({ toolName, input }, ctx);
+const prompt = (ctx, text) => handlers.input({ text }, ctx);
+const binding = ctx => JSON.parse(readFileSync(join(agent, 'exoma/sessions', ctx.sessionManager.getSessionId() + '.json')));
+try {
+  handlers.session_start({}, a);
+  handlers.session_start({}, b);
+  assert.equal(await gate(a, 'read', { path: 'app.py' }), undefined);
+  prompt(a, '/skill:exoma-explore inspect entry');
+  const decisions = await Promise.all([gate(a, 'read', { path: 'app.py' }), gate(b, 'read', { path: 'app.py' })]);
+  assert.ok(decisions[0]?.block, 'a warm worker sees a newly armed delegation');
+  assert.equal(decisions[1], undefined, 'concurrent sessions do not share refusals');
+  process.env.WORKFLOW_LOCAL_MODE = '1';
+  assert.equal(await gate(a, 'read', { path: 'app.py' }), undefined);
+  assert.ok((await gate(a, 'write', { path: '.workflow/run.sh' }))?.block);
+  delete process.env.WORKFLOW_LOCAL_MODE;
+  assert.ok((await gate(a, 'read', { path: 'app.py' }))?.block);
+  writeFileSync(join(root, '.workflow/local_mode.flag'), '');
+  assert.equal(await gate(a, 'read', { path: 'app.py' }), undefined);
+  unlinkSync(join(root, '.workflow/local_mode.flag'));
+  assert.ok((await gate(a, 'read', { path: 'app.py' }))?.block, 'local mode removal is not cached');
+  prompt(a, 'ordinary question');
+  assert.equal(await gate(a, 'read', { path: 'app.py' }), undefined);
+  assert.ok((await gate(a, 'bash', { command: 'git commit -m change' }))?.block);
+  prompt(a, 'commit now');
+  assert.equal(await gate(a, 'bash', { command: 'git commit -m change' }), undefined, 'new approval is visible');
+  assert.ok((await gate(b, 'bash', { command: 'git commit -m change' }))?.block, 'approval is session-local');
+  prompt(a, 'ordinary question');
+  assert.ok((await gate(a, 'bash', { command: 'git commit -m change' }))?.block, 'revoked approval is visible');
+  const rt = join(root, '.workflow/data/sessions', binding(a).main_session_id, 'runtime');
+  mkdirSync(rt, { recursive: true });
+  const execution = join(rt, 'execution.json');
+  writeFileSync(execution, JSON.stringify({ status: 'active', plan_id: 'worker-plan', scope: ['app.py'] }));
+  assert.equal(await gate(a, 'edit', { path: 'app.py' }), undefined);
+  assert.ok((await gate(a, 'edit', { path: 'other.py' }))?.block, 'live execution scope is enforced');
+  assert.ok((await gate(a, 'bash', { command: 'pytest test_app.py' }))?.block);
+  assert.equal(await gate(b, 'bash', { command: 'pytest test_app.py' }), undefined);
+  unlinkSync(execution);
+  assert.equal(await gate(a, 'edit', { path: 'other.py' }), undefined);
+  assert.equal(await gate(a, 'bash', { command: 'pytest test_app.py' }), undefined);
+  const config = join(root, '.workflow/config.json');
+  for (const [enforcement, property] of [['warn', 'additionalContext'], ['hybrid', 'block'], ['off', null]]) {
+    writeFileSync(config, JSON.stringify({ policies: { enforcement } }));
+    const result = await gate(a, 'write', { path: '.workflow/run.sh' });
+    if (property) assert.ok(result?.[property], enforcement + ' is read afresh');
+    else assert.equal(result, undefined);
+  }
+  unlinkSync(config);
+  assert.ok((await gate(a, 'write', { path: '.workflow/run.sh' }))?.block);
+  process.env.WORKFLOW_AGENT_ROLE = 'second_agent';
+  assert.equal(await gate(a, 'write', { path: '.workflow/run.sh' }), undefined);
+  delete process.env.WORKFLOW_AGENT_ROLE;
+  assert.ok((await gate(a, 'write', { path: '.workflow/run.sh' }))?.block);
+  for (const failure of ['spawn', 'exit', 'malformed', 'hang']) {
+    // Retire the previous worker so the next call exercises the selected failure.
+    const last = children.at(-1);
+    if (last && last.exitCode === null && last.signalCode === null) {
+      last.ref();
+      const exited = once(last, 'exit'); last.kill(); await exited;
+    }
+    fault = failure;
+    const setTimer = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms, ...args) => setTimer(fn, ms === 25000 ? 30 : ms, ...args);
+    let result;
+    try { result = await gate(a, 'read', { path: 'app.py' }); }
+    finally { globalThis.setTimeout = setTimer; }
+    assert.ok(result?.block && result.reason.includes('unavailable'), failure + ' never silently permits a call');
+    assert.equal(await gate(a, 'read', { path: 'app.py' }), undefined, failure + ' recovers on the next call');
+  }
+} finally {
+  const exits = children.filter(child => child.exitCode === null && child.signalCode === null).map(child => {
+    child.ref(); return once(child, 'exit');
+  });
+  handlers.session_shutdown();
+  await Promise.all(exits);
+}
+assert.ok((await gate(a, 'read', { path: 'app.py' }))?.block, 'shutdown cannot spawn a replacement');
+'''
+    proc = subprocess.run([shutil.which("node"), "--input-type=module", "-e", script,
+                           str(agent / "extensions" / "exoma.js"), str(agent)], cwd=root, env=env,
                           capture_output=True, text=True, timeout=30, **no_console())
     assert_true(proc.returncode == 0, proc.stderr)
 
@@ -152,6 +268,7 @@ def _test_omp_host_contract():
         assert_true("READY" in install("--check"), "the isolated installation is drift-free")
         if shutil.which("node"):
             _check_omp_print_gate(root, agent, env)
+            _check_omp_worker(root, agent, env)
         sid = "omp-host-test"
 
         def hook(event, role=None, **payload):
@@ -220,7 +337,25 @@ def _test_omp_host_contract():
         assert_true(gate("read", path="app.py") == {}, "the local mode flag skips preflight")
         assert_true(gate("write", path=str(flag)).get("deny"), "an agent cannot write the user's switch in local mode")
         flag.unlink()
-        _check_omp_collection(root, main, prefix, gate)
+        with subprocess.Popen([sys.executable, str(script), "PreToolUseStream"],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, encoding="utf-8", cwd=root, env=env, **no_console()) as worker:
+            def stream_gate(tool, **args):
+                worker.stdin.write(json.dumps({"session_id": sid, "cwd": str(sub),
+                                               "tool_name": tool, "tool_input": args}) + "\n")
+                worker.stdin.flush()
+                return json.loads(worker.stdout.readline())
+
+            try:
+                for malformed in ("not-json\n", "[]\n"):
+                    worker.stdin.write(malformed)
+                    worker.stdin.flush()
+                    assert_true(json.loads(worker.stdout.readline()).get("deny"),
+                                "a malformed worker request fails closed without poisoning the next request")
+                _check_omp_collection(root, main, prefix, stream_gate)
+            finally:
+                _, errors = worker.communicate(timeout=10)
+            assert_true(worker.returncode == 0, f"the worker exits on stdin EOF: {errors}")
         hook("UserPromptSubmit", prompt="/skill:exoma-explore inspect entry point")
         hook("UserPromptSubmit", prompt="ordinary question")
         assert_true(hook("PreToolUse", tool_name="read", tool_input={"path": str(target)}) == {},

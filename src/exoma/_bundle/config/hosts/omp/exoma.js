@@ -1,7 +1,8 @@
 // Native omp host extension for Exoma. Managed by Exoma; do not edit by hand.
 // Unlike the skill files, this extension is the enforcement boundary: omp's tool_call
 // event can block a model-issued native tool call before execution.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createInterface } from "node:readline";
 
 const PYTHON = {{PYTHON_JSON}};
 const HOOK = {{HOOK_JSON}};
@@ -21,6 +22,66 @@ function call(event, payload) {
   }
 }
 
+// Only tool checks use the worker. Prompt submission stays synchronous so approval
+// recording finishes before OMP can issue a tool. No policy decisions are cached.
+const UNAVAILABLE = { deny: "[EXECUTION GATE] Exoma's hook is unavailable. Retry the tool call; if it persists, restart OMP and check exoma/hooks/hook-errors.log." };
+
+function gateWorker(key) {
+  const child = spawn(PYTHON, [HOOK, "PreToolUseStream"], {
+    stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
+  });
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  let pending, timer, dead = false;
+  function finish(value) {
+    clearTimeout(timer);
+    const resolve = pending;
+    pending = undefined;
+    resolve?.(value);
+  }
+  function stop() {
+    if (dead) return;
+    dead = true;
+    finish(UNAVAILABLE);
+    lines.close();
+    child.kill();
+  }
+  child.once("error", stop);
+  child.once("exit", stop);
+  child.stdin.on("error", stop);
+  child.stdout.on("error", stop);
+  lines.on("close", stop);
+  lines.on("line", line => {
+    try {
+      const result = JSON.parse(line);
+      if (!pending || !result || typeof result !== "object" || Array.isArray(result)) {
+        stop();
+      } else {
+        finish(result);
+      }
+    } catch {
+      stop();
+    }
+  });
+  // Idle workers must not keep print mode or a closing OMP process alive.
+  // A pending request's timer keeps its response awaited. Parent exit closes stdin.
+  child.unref();
+  child.stdin.unref?.();
+  child.stdout.unref?.();
+  return {
+    key, stop,
+    request(payload) {
+      if (dead) return Promise.resolve(UNAVAILABLE);
+      return new Promise(resolve => {
+        pending = resolve;
+        // Leave time for OMP's own 30-second handler deadline.
+        timer = setTimeout(stop, 25000);
+        try { child.stdin.write(JSON.stringify(payload) + "\n"); } catch { stop(); }
+      });
+    },
+    get dead() { return dead; },
+  };
+}
+
 function sessionId(ctx) {
   try { return ctx.sessionManager?.getSessionId?.(); } catch { return undefined; }
 }
@@ -31,8 +92,39 @@ function cwd(ctx) {
 
 export default function exoma(pi) {
   pi.setLabel("Exoma host gates");
+  let worker, closed = false, queue = Promise.resolve();
+  function check(payload) {
+    // OMP can issue parallel tool calls. One request/response at a time prevents
+    // one session receiving another session's decision and preserves read limits.
+    const result = queue.then(async () => {
+      if (closed) return UNAVAILABLE;
+      const key = JSON.stringify([process.cwd(), process.env.WORKFLOW_LOCAL_MODE,
+        process.env.HOME, process.env.USERPROFILE, process.env.TEMP, process.env.TMP]);
+      try {
+        if (worker?.key !== key || worker?.dead) {
+          worker?.stop();
+          worker = gateWorker(key);
+        }
+        const response = await worker.request(payload);
+        if (worker.dead) worker = undefined;
+        return response;
+      } catch {
+        worker?.stop();
+        worker = undefined;
+        return UNAVAILABLE;
+      }
+    });
+    queue = result.then(() => {}, () => {});
+    return result;
+  }
+  pi.on("session_shutdown", () => {
+    closed = true;
+    worker?.stop();
+    worker = undefined;
+  });
 
   pi.on("session_start", (_event, ctx) => {
+    closed = false;
     const sid = sessionId(ctx);
     if (!sid || process.env.WORKFLOW_AGENT_ROLE === "second_agent") return;
     call("SessionStart", { session_id: sid, cwd: cwd(ctx) });
@@ -64,11 +156,11 @@ export default function exoma(pi) {
     return { systemPrompt: base ? base + "\n\n" + result.context : result.context };
   });
 
-  pi.on("tool_call", (event, ctx) => {
+  pi.on("tool_call", async (event, ctx) => {
     if (process.env.WORKFLOW_AGENT_ROLE === "second_agent") return;
     const sid = sessionId(ctx);
     if (!sid || !event || typeof event.toolName !== "string") return;
-    const result = call("PreToolUse", {
+    const result = await check({
       session_id: sid,
       cwd: cwd(ctx),
       tool_name: event.toolName,

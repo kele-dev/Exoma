@@ -581,15 +581,15 @@
     },
     {
       "path": "hosts/omp/exoma.js",
-      "sha256": "913d54a9650976dbe9a96713e0bf6bbf655785f16c5fc4bf7edd202fe7dd335d",
-      "bytes": 3227,
+      "sha256": "8a0e12b7cc46101351edd91b61a84dace79936ebf6d4e1b6f94b4c3ef1316c0b",
+      "bytes": 6271,
       "merge": "replace",
       "component": "runtime"
     },
     {
       "path": "hosts/omp/omp-host.py",
-      "sha256": "23ad21a35c31fd319dd0d8863794a512d73660dd338a4113e3a51623a3e129a2",
-      "bytes": 11097,
+      "sha256": "940da57abea1f5ee09cc56ff1e47a4884b822b31b51ad8657833949e7dd6e230",
+      "bytes": 11805,
       "merge": "replace",
       "component": "runtime"
     },

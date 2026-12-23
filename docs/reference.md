@@ -969,7 +969,14 @@ session on `session_start` or `input`, adds the binding and `exoma/CONTRACT.md` 
 prompt on `before_agent_start`, and checks native `tool_call` events through the standalone
 `exoma/hooks/omp-host.py`. The registry lives under `exoma/sessions/`. `doctor` checks the
 installation, not whether the running process loaded the extension. Skills alone do not gate
-calls. A missing binding or failed hook is fail-open. No end-of-turn hook is installed.
+calls. A missing binding or failed lifecycle hook is fail-open. Native tool checks reuse a
+Python worker over private stdin/stdout pipes; each check reloads the session binding,
+policy, delegation state, execution scope and approvals from disk. Parallel checks are
+serialized, not cached. A tool-check error, invalid response, worker exit or 25-second
+timeout blocks that call; retry starts a fresh worker after a transport failure. User
+prompt approval recording stays synchronous. Changes to local-mode environment settings
+restart the worker, and `.workflow/local_mode.flag` is read on each check. The worker stops
+on `session_shutdown` or when its parent closes stdin. No end-of-turn hook is installed.
 
 In print mode (`omp -p`, including `--mode json`), OMP can skip `input`. The extension
 also recognizes a delegated `/skill:exoma-<command>` at the start of stdin or in OMP's
